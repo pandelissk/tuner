@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Κουρδιστήρι για ούτι</title>
+<style>
+:root{--bg:#17110d;--card:#241b14;--line:#4a392b;--text:#f3e9da;--mute:#b3a08a;--acc:#d9a35b;--ok:#6fd08c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:12px}
+h1{font-size:1.2rem;margin:4px 0 12px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+button,select,input{font:inherit;color:var(--text);background:#31251b;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+button{cursor:pointer}
+button.on{background:var(--acc);color:#1b120a;border-color:var(--acc);font-weight:600}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#courses{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:10px}
+#courses button{padding:10px 0}
+#a4{width:96px}
+label{color:var(--mute);font-size:.9rem}
+#status{min-height:2.8em;text-align:center;color:var(--acc)}
+svg{width:100%;display:block}
+#cents{font-size:2.6rem;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
+#sub{text-align:center;color:var(--mute);min-height:2.8em}
+canvas{width:100%;height:36px;display:block;border-radius:8px;background:#100b08}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:4px 2px;border-top:1px solid var(--line)}
+td+td{text-align:right}
+.intune #cents{color:var(--ok)}
+#start{width:100%;padding:14px;margin-bottom:10px}
+details{color:var(--mute);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Κουρδιστήρι για διπλόχορδο ούτι</h1>
+<button id="start" class="on">Άνοιγμα μικροφώνου</button>
+
+<div id="courses"></div>
+
+<div class="card" id="meter">
+  <div id="status">Πάτα «Άνοιγμα μικροφώνου».</div>
+  <svg viewBox="0 0 300 160" aria-hidden="true">
+    <path d="M30 150 A120 120 0 0 1 270 150" fill="none" stroke="#4a392b" stroke-width="3"/>
+    <g id="ticks" stroke="#b3a08a"></g>
+    <line id="needle" x1="150" y1="150" x2="150" y2="42" stroke="#d9a35b" stroke-width="3" stroke-linecap="round" style="transform-origin:150px 150px;transition:transform .12s"/>
+    <circle cx="150" cy="150" r="7" fill="#d9a35b"/>
+  </svg>
+  <div id="cents">—</div>
+  <div id="sub"></div>
+  <canvas id="strobe" width="600" height="72"></canvas>
+</div>
+
+<div class="card">
+  <table>
+    <tr><td>Θεωρητική νότα</td><td id="tTarget">—</td></tr>
+    <tr><td>1η χορδή (αναφορά)</td><td id="tRef">—</td></tr>
+    <tr><td>2η χορδή</td><td id="tSecond">—</td></tr>
+  </table>
+  <div class="row" style="margin-top:10px">
+    <button id="reset">Νέα 1η χορδή</button>
+    <button id="swap">Κράτα τη 2η ως αναφορά</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row"><label for="a4">A4 (Hz)</label><input id="a4" type="number" min="300" max="600" step="0.1" value="440"><button id="a440">440</button></div>
+  <div class="row" style="margin-top:8px"><label for="dugahIs">Η Dugah είναι η χορδή</label>
+    <select id="dugahIs"><option value="2">AA</option><option value="3">dd</option></select>
+    <button id="dugah">Κράτα πενιά ως Dugah</button></div>
+  <div class="row" style="margin-top:8px"><label for="temper">Διαστήματα</label>
+    <select id="temper"><option value="equal">Συγκερασμένα</option><option value="pure">Καθαρές 4ες/5ες</option></select></div>
+</div>
+
+<details>
+  <summary>Οδηγίες</summary>
+  <p>Διάλεξε ζεύγος. Παίξε τη μία χορδή με το ταίρι της πνιγμένο και άφησέ τη να ηχήσει 1–2 δευτερόλεπτα. Μετά παίξε τη δεύτερη (με την πρώτη πνιγμένη) και γύρισε το κλειδί ώσπου η διαφορά να μηδενιστεί.</p>
+  <p>Παίξε με την ίδια ένταση και στο ίδιο σημείο. Στο τέλος έλεγξε το ζεύγος μαζί με το αυτί.</p>
+  <p>Ο ήχος αναλύεται στη συσκευή σου και δεν στέλνεται πουθενά.</p>
+</details>
+</main>
+
+<script id="dsp">
+const DSP = (() => {
+  // χαμηλοπερατό FIR και υποδειγματοληψία
+  function decimate(x, m) {
+    if (m <= 1) return x;
+    const N = 8 * m + 1, h = new Float64Array(N), fc = 0.45 / m, c = (N - 1) / 2;
+    let s = 0;
+    for (let i = 0; i < N; i++) {
+      const t = i - c;
+      h[i] = (t ? Math.sin(2 * Math.PI * fc * t) / (Math.PI * t) : 2 * fc) * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (N - 1)));
+      s += h[i];
+    }
+    const out = new Float32Array(Math.max(0, Math.floor((x.length - N) / m)));
+    for (let j = 0; j < out.length; j++) {
+      let v = 0;
+      for (let i = 0; i < N; i++) v += x[j * m + i] * h[i];
+      out[j] = v / s;
+    }
+    return out;
+  }
+  // αρχική εκτίμηση (NSDF) μέσα σε όρια
+  function coarse(x, sr, lo, hi) {
+    const minL = Math.floor(sr / hi), maxL = Math.ceil(sr / lo);
+    const W = Math.min(x.length - maxL - 2, Math.round(sr * 0.25));
+    if (W < maxL) return null;
+    const v = [];
+    for (let L = minL - 1; L <= maxL + 1; L++) {
+      let ac = 0, e = 0;
+      for (let i = 0; i < W; i++) { const a = x[i], b = x[i + L]; ac += a * b; e += a * a + b * b; }
+      v.push(e ? 2 * ac / e : 0);
+    }
+    let best = -1;
+    for (let i = 1; i < v.length - 1; i++)
+      if (v[i] >= v[i - 1] && v[i] > v[i + 1] && (best < 0 || v[i] > v[best])) best = i;
+    if (best < 0 || v[best] < 0.5) return null;
+    const a = v[best - 1], b = v[best], c = v[best + 1];
+    const d = (a - 2 * b + c) ? 0.5 * (a - c) / (a - 2 * b + c) : 0;
+    return sr / (minL - 1 + best + d);
+  }
+  function power(w, sr, f) {
+    const k = 2 * Math.cos(2 * Math.PI * f / sr);
+    let s1 = 0, s2 = 0;
+    for (let i = 0; i < w.length; i++) { const s = w[i] + k * s1 - s2; s2 = s1; s1 = s; }
+    return s1 * s1 + s2 * s2 - k * s1 * s2;
+  }
+  // κορυφή του φάσματος γύρω από fc (±50 cents)
+  function peak(w, sr, fc) {
+    const lo = fc * Math.pow(2, -50 / 1200), hi = fc * Math.pow(2, 50 / 1200);
+    const step = 0.4 * sr / w.length;
+    let bf = lo, bp = -1;
+    for (let f = lo; f <= hi; f += step) { const p = power(w, sr, f); if (p > bp) { bp = p; bf = f; } }
+    if (bf - lo < step / 2 || hi - bf < 1.5 * step) return null;
+    let a = bf - step, b = bf + step;
+    const g = 0.6180339887;
+    let c = b - g * (b - a), d = a + g * (b - a), pc = power(w, sr, c), pd = power(w, sr, d);
+    for (let i = 0; i < 22; i++) {
+      if (pc > pd) { b = d; d = c; pd = pc; c = b - g * (b - a); pc = power(w, sr, c); }
+      else { a = c; c = d; pc = pd; d = a + g * (b - a); pd = power(w, sr, d); }
+    }
+    const f = (a + b) / 2;
+    return { f, p: power(w, sr, f) };
+  }
+  // x: δείγματα, expected: αναμενόμενη συχνότητα της χορδής
+  function analyze(x, sr, expected) {
+    const f0 = coarse(x, sr, expected * Math.pow(2, -4 / 12), expected * Math.pow(2, 4 / 12));
+    if (!f0) return null;
+    const w = new Float32Array(x.length);
+    for (let i = 0; i < x.length; i++) w[i] = x[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (x.length - 1)));
+    const h = [];
+    for (let k = 1; k <= 6 && k * f0 < sr * 0.4; k++) {
+      const r = peak(w, sr, k * f0);
+      if (r) h.push({ k, f: r.f, p: r.p });
+    }
+    if (!h.length) return null;
+    const max = Math.max(...h.map(o => o.p));
+    const good = h.filter(o => o.p > max * 0.01);
+    // θεμελιώδης: κυρίως από τις χαμηλές αρμονικές (λιγότερη αναρμονικότητα)
+    let s = 0, n = 0;
+    for (const o of good) { const q = Math.sqrt(o.p) / (o.k * o.k); s += q * o.f / o.k; n += q; }
+    return { f: s / n, harmonics: good };
+  }
+  // διαφορά σε cents, αρμονική προς ίδια αρμονική
+  function compare(ref, cur) {
+    let s = 0, n = 0;
+    for (const a of ref.harmonics) {
+      const b = cur.harmonics.find(o => o.k === a.k);
+      if (!b) continue;
+      const c = 1200 * Math.log2(b.f / a.f);
+      if (Math.abs(c - 1200 * Math.log2(cur.f / ref.f)) > 8) continue;
+      const q = Math.sqrt(Math.min(a.p / Math.max(...ref.harmonics.map(o => o.p)), b.p / Math.max(...cur.harmonics.map(o => o.p)))) * a.k;
+      s += q * c; n += q;
+    }
+    return n ? s / n : 1200 * Math.log2(cur.f / ref.f);
+  }
+  return { decimate, analyze, compare };
+})();
+if (typeof module !== 'undefined') module.exports = DSP;
+</script>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+// ημιτόνια από το A4 και λόγοι καθαρών διαστημάτων ως προς το A2
+const COURSES = [
+  { n: 'D',  st: -31, pure: 2/3 },
+  { n: 'GG', st: -26, pure: 8/9 },
+  { n: 'AA', st: -24, pure: 1 },
+  { n: 'dd', st: -19, pure: 4/3 },
+  { n: 'gg', st: -14, pure: 16/9 },
+  { n: 'cc', st: -9,  pure: 64/27 },
+];
+let course = 1, ref = null, second = null, dugahMode = false, beat = null, shown = false;
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+};
+for (const id of ['a4', 'dugahIs', 'temper']) {
+  const v = store.get('oud-' + id);
+  if (v) $(id).value = v;
+}
+const a4 = () => { const v = parseFloat($('a4').value); return v >= 300 && v <= 600 ? v : 440; };
+const ratio = i => $('temper').value === 'pure' ? COURSES[i].pure / 4 : Math.pow(2, COURSES[i].st / 12);
+const target = i => a4() * ratio(i);
+const cents = (f, g) => 1200 * Math.log2(f / g);
+const fmt = c => (c >= 0 ? '+' : '−') + Math.abs(c).toFixed(1);
+
+COURSES.forEach((c, i) => {
+  const b = document.createElement('button');
+  b.textContent = c.n;
+  b.onclick = () => { course = i; clear(); };
+  $('courses').appendChild(b);
+});
+for (let c = -50; c <= 50; c += 10) {
+  const a = c * 0.9 * Math.PI / 180, r1 = c ? 112 : 104;
+  const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  l.setAttribute('x1', 150 + r1 * Math.sin(a)); l.setAttribute('y1', 150 - r1 * Math.cos(a));
+  l.setAttribute('x2', 150 + 122 * Math.sin(a)); l.setAttribute('y2', 150 - 122 * Math.cos(a));
+  $('ticks').appendChild(l);
+}
+const single = () => course === 0;
+
+function clear() {
+  ref = second = null; dugahMode = false; beat = null; shown = false;
+  cur = null;
+  render();
+  prompt();
+}
+function prompt() {
+  if (!ctx) return;
+  $('status').textContent = dugahMode ? 'Παίξε τη χορδή που θα γίνει Dugah.'
+    : single() ? 'Παίξε τη μονή χορδή D.'
+    : !ref ? 'Παίξε την 1η χορδή του ζεύγους ' + COURSES[course].n + '.'
+    : 'Παίξε τη 2η χορδή και κούρδισέ την πάνω στην 1η.';
+}
+function show(c, sub, okLimit) {
+  $('cents').textContent = c === null ? '—' : fmt(c) + ' ¢';
+  $('needle').style.transform = 'rotate(' + (c === null ? 0 : Math.max(-50, Math.min(50, c)) * 0.9) + 'deg)';
+  $('meter').classList.toggle('intune', c !== null && Math.abs(c) <= okLimit);
+  $('sub').textContent = sub;
+}
+function render() {
+  [...$('courses').children].forEach((b, i) => b.classList.toggle('on', i === course));
+  $('dugah').classList.toggle('on', dugahMode);
+  const t = target(course);
+  $('tTarget').textContent = t.toFixed(2) + ' Hz';
+  const row = m => m ? m.f.toFixed(2) + ' Hz  (' + fmt(cents(m.f, t)) + ' ¢)' : '—';
+  $('tRef').textContent = row(ref);
+  $('tSecond').textContent = row(second);
+  if (!shown) show(null, '', 0);
+}
+// ένδειξη κατά τη διάρκεια μιας πενιάς
+function live(m) {
+  shown = true;
+  if (dugahMode) { show(null, m.f.toFixed(2) + ' Hz', 0); return; }
+  if (!ref || single()) {
+    const c = cents(m.f, target(course));
+    beat = null;
+    show(c, m.f.toFixed(2) + ' Hz · ως προς τη θεωρητική νότα', 3);
+  } else {
+    const c = DSP.compare(ref, m);
+    beat = ref.f * (Math.pow(2, c / 1200) - 1);
+    const h = Math.abs(beat);
+    const txt = Math.abs(c) <= 1 ? 'Οι δύο χορδές συμφωνούν'
+      : (c < 0 ? 'Χαμηλά: σφίξε' : 'Ψηλά: χαλάρωσε') + ' · ' +
+        (h >= 1 ? h.toFixed(1) + ' διακροτήματα/δευτ.' : '1 διακρότημα κάθε ' + (1 / h).toFixed(1) + ' δευτ.');
+    show(c, txt, 1);
+    second = m;
+  }
+  render();
+}
+// τέλος πενιάς: κράτημα του αποτελέσματος
+function finish(m) {
+  if (dugahMode) {
+    const i = +$('dugahIs').value;
+    let f = m.f;
+    const t = target(i);
+    while (f < t / Math.SQRT2) f *= 2;
+    while (f > t * Math.SQRT2) f /= 2;
+    const v = f / ratio(i);
+    if (v >= 300 && v <= 600) {
+      $('a4').value = v.toFixed(2); save(); clear();
+      $('status').textContent = 'Η Dugah κρατήθηκε: A4 = ' + v.toFixed(2) + ' Hz.';
+    }
+    return;
+  }
+  if (!ref && !single()) { ref = m; render(); prompt(); }
+}
+function save() { for (const id of ['a4', 'dugahIs', 'temper']) store.set('oud-' + id, $(id).value); }
+for (const id of ['a4', 'dugahIs', 'temper']) $(id).onchange = () => { save(); shown = false; beat = null; render(); };
+$('a440').onclick = () => { $('a4').value = 440; save(); shown = false; beat = null; render(); };
+$('reset').onclick = clear;
+$('swap').onclick = () => { if (second) { ref = second; second = null; beat = null; shown = false; render(); prompt(); } };
+$('dugah').onclick = () => { const on = !dugahMode; clear(); dugahMode = on; render(); prompt(); };
+
+// ---- ήχος ----
+let ctx = null, sr = 0, dec = 1;
+let ring, pos = 0, total = 0, noise = 0.002, level = 0;
+let cur = null; // {start, peak, last, m, tick}
+
+function onBlock(b) {
+  let e = 0;
+  for (const v of b) { ring[pos] = v; pos = (pos + 1) % ring.length; e += v * v; }
+  total += b.length;
+  const rms = Math.sqrt(e / b.length);
+  const onset = rms > Math.max(noise * 4, 0.006) && rms > level * 2 && (!cur || total - cur.start > sr * 0.25);
+  level = Math.max(rms, level * 0.9);
+  if (onset) { if (cur && cur.m) finish(cur.m); cur = { start: total, peak: rms, last: total, m: null }; return; }
+  if (!cur) { noise = rms < noise ? rms : noise * 0.998 + rms * 0.002; return; }
+  cur.peak = Math.max(cur.peak, rms);
+  const age = (total - cur.start) / sr;
+  const faded = rms < Math.max(noise * 2, cur.peak * 0.06);
+  if (age > 0.6 && total - cur.last > sr * 0.15 && !faded) update();
+  if (faded && age > 0.3 || age > 2.2) {
+    if (!faded) update();
+    const m = cur.m; cur = null;
+    if (m) finish(m);
+  }
+}
+function update() {
+  cur.last = total;
+  // αγνοούμε τα πρώτα 0,15 s της πενιάς· παράθυρο έως 1,6 s
+  const n = Math.min(total - cur.start - Math.round(sr * 0.15), Math.round(sr * 1.6), ring.length);
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = ring[(pos - n + i + ring.length) % ring.length];
+  const i = dugahMode ? +$('dugahIs').value : course;
+  const m = DSP.analyze(DSP.decimate(x, dec), sr / dec, ref && !dugahMode ? ref.f : target(i));
+  if (m) { cur.m = m; live(m); }
+}
+
+$('start').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const code = `registerProcessor('tap', class extends AudioWorkletProcessor {
+      constructor(){ super(); this.b = new Float32Array(1024); this.n = 0; }
+      process(inp){ const c = inp[0][0]; if (c) for (const v of c) { this.b[this.n++] = v;
+        if (this.n === 1024) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } });`;
+    const url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    await ac.audioWorklet.addModule(url);
+    sr = ac.sampleRate; dec = Math.max(1, Math.round(sr / 12000));
+    ring = new Float32Array(sr * 2);
+    const node = new AudioWorkletNode(ac, 'tap');
+    node.port.onmessage = e => onBlock(e.data);
+    ac.createMediaStreamSource(stream).connect(node);
+    node.connect(ac.destination);
+    await ac.resume();
+    ctx = ac;
+    $('start').hidden = true;
+    prompt();
+  } catch (err) {
+    $('status').textContent = 'Δεν άνοιξε το μικρόφωνο: ' + err.message;
+  }
+};
+
+// στροβοσκόπιο: κυλάει με ρυθμό ανάλογο του διακροτήματος
+const cv = $('strobe').getContext('2d');
+let phase = 0, then = 0;
+function draw(now) {
+  const dt = Math.min(0.1, (now - then) / 1000); then = now;
+  if (beat !== null) phase = (phase + Math.max(-4, Math.min(4, beat)) * dt) % 1;
+  cv.clearRect(0, 0, 600, 72);
+  cv.fillStyle = beat === null ? '#31251b' : $('meter').classList.contains('intune') ? '#6fd08c' : '#d9a35b';
+  for (let i = -1; i < 10; i++) cv.fillRect((i + phase) * 66, 0, 33, 72);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+render();
+})();
+</script>
+</body>
+</html>

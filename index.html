@@ -28,7 +28,8 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td{padding:4px 2px;border-top:1px solid var(--line)}
 td+td{text-align:right}
 .intune #cents{color:var(--ok)}
-#start{width:100%;padding:14px;margin-bottom:10px}
+#start,#lock{width:100%;padding:14px;margin-bottom:10px}
+button:disabled{opacity:.4;cursor:default}
 details{color:var(--mute);font-size:.9rem}
 </style>
 </head>
@@ -52,30 +53,30 @@ details{color:var(--mute);font-size:.9rem}
   <canvas id="strobe" width="600" height="72"></canvas>
 </div>
 
+<button id="lock" class="on" disabled>Η 1η είναι έτοιμη → πάμε στη 2η</button>
+
 <div class="card">
   <table>
     <tr><td>Θεωρητική νότα</td><td id="tTarget">—</td></tr>
-    <tr><td>1η χορδή (αναφορά)</td><td id="tRef">—</td></tr>
+    <tr><td>1η χορδή</td><td id="tRef">—</td></tr>
     <tr><td>2η χορδή</td><td id="tSecond">—</td></tr>
   </table>
   <div class="row" style="margin-top:10px">
-    <button id="reset">Νέα 1η χορδή</button>
+    <button id="reset">Ξανά από την 1η</button>
     <button id="swap">Κράτα τη 2η ως αναφορά</button>
   </div>
 </div>
 
 <div class="card">
   <div class="row"><label for="a4">A4 (Hz)</label><input id="a4" type="number" min="300" max="600" step="0.1" value="440"><button id="a440">440</button></div>
-  <div class="row" style="margin-top:8px"><label for="dugahIs">Η Dugah είναι η χορδή</label>
-    <select id="dugahIs"><option value="2">AA</option><option value="3">dd</option></select>
-    <button id="dugah">Κράτα πενιά ως Dugah</button></div>
   <div class="row" style="margin-top:8px"><label for="temper">Διαστήματα</label>
     <select id="temper"><option value="equal">Συγκερασμένα</option><option value="pure">Καθαρές 4ες/5ες</option></select></div>
 </div>
 
 <details>
   <summary>Οδηγίες</summary>
-  <p>Διάλεξε ζεύγος. Παίξε τη μία χορδή με το ταίρι της πνιγμένο και άφησέ τη να ηχήσει 1–2 δευτερόλεπτα. Μετά παίξε τη δεύτερη (με την πρώτη πνιγμένη) και γύρισε το κλειδί ώσπου η διαφορά να μηδενιστεί.</p>
+  <p><b>1η χορδή:</b> διάλεξε ζεύγος, πνίξε το ταίρι, παίξε και γύρισε το κλειδί ώσπου η βελόνα να έρθει στο κέντρο. Μετά το τελευταίο γύρισμα παίξε την άλλη μία φορά και πάτα «πάμε στη 2η».</p>
+  <p><b>2η χορδή:</b> πνίξε την 1η, παίξε τη 2η και γύρισε το κλειδί ώσπου η διαφορά να μηδενιστεί.</p>
   <p>Παίξε με την ίδια ένταση και στο ίδιο σημείο. Στο τέλος έλεγξε το ζεύγος μαζί με το αυτί.</p>
   <p>Ο ήχος αναλύεται στη συσκευή σου και δεν στέλνεται πουθενά.</p>
 </details>
@@ -112,10 +113,13 @@ const DSP = (() => {
       for (let i = 0; i < W; i++) { const a = x[i], b = x[i + L]; ac += a * b; e += a * a + b * b; }
       v.push(e ? 2 * ac / e : 0);
     }
-    let best = -1;
+    const peaks = [];
     for (let i = 1; i < v.length - 1; i++)
-      if (v[i] >= v[i - 1] && v[i] > v[i + 1] && (best < 0 || v[i] > v[best])) best = i;
-    if (best < 0 || v[best] < 0.5) return null;
+      if (v[i] >= v[i - 1] && v[i] > v[i + 1]) peaks.push(i);
+    const top = Math.max(...peaks.map(i => v[i]));
+    if (!peaks.length || top < 0.5) return null;
+    // η μικρότερη περίοδος με σχεδόν μέγιστη τιμή, για να μη βγαίνει οκτάβα κάτω
+    const best = peaks.find(i => v[i] >= 0.9 * top);
     const a = v[best - 1], b = v[best], c = v[best + 1];
     const d = (a - 2 * b + c) ? 0.5 * (a - c) / (a - 2 * b + c) : 0;
     return sr / (minL - 1 + best + d);
@@ -144,8 +148,9 @@ const DSP = (() => {
     return { f, p: power(w, sr, f) };
   }
   // x: δείγματα, expected: αναμενόμενη συχνότητα της χορδής
-  function analyze(x, sr, expected) {
-    const f0 = coarse(x, sr, expected * Math.pow(2, -4 / 12), expected * Math.pow(2, 4 / 12));
+  function analyze(x, sr, expected, wide) {
+    // wide: ξεκούρδιστη χορδή, από μία οκτάβα κάτω έως μία πέμπτη πάνω
+    const f0 = coarse(x, sr, expected * Math.pow(2, (wide ? -12 : -4) / 12), expected * Math.pow(2, (wide ? 7 : 4) / 12));
     if (!f0) return null;
     const w = new Float32Array(x.length);
     for (let i = 0; i < x.length; i++) w[i] = x[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (x.length - 1)));
@@ -192,13 +197,13 @@ const COURSES = [
   { n: 'gg', st: -14, pure: 16/9 },
   { n: 'cc', st: -9,  pure: 64/27 },
 ];
-let course = 1, ref = null, second = null, dugahMode = false, beat = null, shown = false;
+let course = 1, first = null, ref = null, second = null, beat = null, shown = false;
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
-for (const id of ['a4', 'dugahIs', 'temper']) {
+for (const id of ['a4', 'temper']) {
   const v = store.get('oud-' + id);
   if (v) $(id).value = v;
 }
@@ -224,16 +229,15 @@ for (let c = -50; c <= 50; c += 10) {
 const single = () => course === 0;
 
 function clear() {
-  ref = second = null; dugahMode = false; beat = null; shown = false;
+  first = ref = second = null; beat = null; shown = false;
   cur = null;
   render();
   prompt();
 }
 function prompt() {
   if (!ctx) return;
-  $('status').textContent = dugahMode ? 'Παίξε τη χορδή που θα γίνει Dugah.'
-    : single() ? 'Παίξε τη μονή χορδή D.'
-    : !ref ? 'Παίξε την 1η χορδή του ζεύγους ' + COURSES[course].n + '.'
+  $('status').textContent = single() ? 'Κούρδισε τη μονή χορδή D.'
+    : !ref ? 'Κούρδισε την 1η χορδή του ζεύγους ' + COURSES[course].n + '.'
     : 'Παίξε τη 2η χορδή και κούρδισέ την πάνω στην 1η.';
 }
 function show(c, sub, okLimit) {
@@ -244,22 +248,26 @@ function show(c, sub, okLimit) {
 }
 function render() {
   [...$('courses').children].forEach((b, i) => b.classList.toggle('on', i === course));
-  $('dugah').classList.toggle('on', dugahMode);
   const t = target(course);
   $('tTarget').textContent = t.toFixed(2) + ' Hz';
   const row = m => m ? m.f.toFixed(2) + ' Hz  (' + fmt(cents(m.f, t)) + ' ¢)' : '—';
-  $('tRef').textContent = row(ref);
+  $('tRef').textContent = row(ref || first);
+  $('lock').hidden = single() || !!ref;
+  $('lock').disabled = !first;
+  $('swap').disabled = !second;
   $('tSecond').textContent = row(second);
   if (!shown) show(null, '', 0);
 }
 // ένδειξη κατά τη διάρκεια μιας πενιάς
 function live(m) {
   shown = true;
-  if (dugahMode) { show(null, m.f.toFixed(2) + ' Hz', 0); return; }
   if (!ref || single()) {
     const c = cents(m.f, target(course));
     beat = null;
-    show(c, m.f.toFixed(2) + ' Hz · ως προς τη θεωρητική νότα', 3);
+    first = m;
+    const dir = c < 0 ? 'Χαμηλά: σφίξε' : 'Ψηλά: χαλάρωσε';
+    const txt = Math.abs(c) <= 2 ? 'Σωστή' : Math.abs(c) < 100 ? dir : dir + ' (περίπου ' + (Math.abs(c) / 100).toFixed(0) + ' ημιτόνια)';
+    show(c, m.f.toFixed(2) + ' Hz · ' + txt, 2);
   } else {
     const c = DSP.compare(ref, m);
     beat = ref.f * (Math.pow(2, c / 1200) - 1);
@@ -272,30 +280,12 @@ function live(m) {
   }
   render();
 }
-// τέλος πενιάς: κράτημα του αποτελέσματος
-function finish(m) {
-  if (dugahMode) {
-    const i = +$('dugahIs').value;
-    let f = m.f;
-    const t = target(i);
-    while (f < t / Math.SQRT2) f *= 2;
-    while (f > t * Math.SQRT2) f /= 2;
-    const v = f / ratio(i);
-    if (v >= 300 && v <= 600) {
-      $('a4').value = v.toFixed(2); save(); clear();
-      $('status').textContent = 'Η Dugah κρατήθηκε: A4 = ' + v.toFixed(2) + ' Hz.';
-    }
-    return;
-  }
-  if (!ref && !single()) { ref = m; render(); prompt(); }
-}
-function save() { for (const id of ['a4', 'dugahIs', 'temper']) store.set('oud-' + id, $(id).value); }
-for (const id of ['a4', 'dugahIs', 'temper']) $(id).onchange = () => { save(); shown = false; beat = null; render(); };
+function save() { for (const id of ['a4', 'temper']) store.set('oud-' + id, $(id).value); }
+for (const id of ['a4', 'temper']) $(id).onchange = () => { save(); shown = false; beat = null; render(); };
 $('a440').onclick = () => { $('a4').value = 440; save(); shown = false; beat = null; render(); };
+$('lock').onclick = () => { if (first) { ref = first; cur = null; beat = null; shown = false; render(); prompt(); } };
 $('reset').onclick = clear;
 $('swap').onclick = () => { if (second) { ref = second; second = null; beat = null; shown = false; render(); prompt(); } };
-$('dugah').onclick = () => { const on = !dugahMode; clear(); dugahMode = on; render(); prompt(); };
-
 // ---- ήχος ----
 let ctx = null, sr = 0, dec = 1;
 let ring, pos = 0, total = 0, noise = 0.002, level = 0;
@@ -308,7 +298,7 @@ function onBlock(b) {
   const rms = Math.sqrt(e / b.length);
   const onset = rms > Math.max(noise * 4, 0.006) && rms > level * 2 && (!cur || total - cur.start > sr * 0.25);
   level = Math.max(rms, level * 0.9);
-  if (onset) { if (cur && cur.m) finish(cur.m); cur = { start: total, peak: rms, last: total, m: null }; return; }
+  if (onset) { cur = { start: total, peak: rms, last: total }; return; }
   if (!cur) { noise = rms < noise ? rms : noise * 0.998 + rms * 0.002; return; }
   cur.peak = Math.max(cur.peak, rms);
   const age = (total - cur.start) / sr;
@@ -316,8 +306,7 @@ function onBlock(b) {
   if (age > 0.6 && total - cur.last > sr * 0.15 && !faded) update();
   if (faded && age > 0.3 || age > 2.2) {
     if (!faded) update();
-    const m = cur.m; cur = null;
-    if (m) finish(m);
+    cur = null;
   }
 }
 function update() {
@@ -326,9 +315,8 @@ function update() {
   const n = Math.min(total - cur.start - Math.round(sr * 0.15), Math.round(sr * 1.6), ring.length);
   const x = new Float32Array(n);
   for (let i = 0; i < n; i++) x[i] = ring[(pos - n + i + ring.length) % ring.length];
-  const i = dugahMode ? +$('dugahIs').value : course;
-  const m = DSP.analyze(DSP.decimate(x, dec), sr / dec, ref && !dugahMode ? ref.f : target(i));
-  if (m) { cur.m = m; live(m); }
+  const m = DSP.analyze(DSP.decimate(x, dec), sr / dec, ref ? ref.f : target(course), !ref);
+  if (m) live(m);
 }
 
 $('start').onclick = async () => {
